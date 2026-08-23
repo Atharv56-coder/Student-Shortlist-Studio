@@ -65,7 +65,7 @@ function titleCase(value: string) {
     .toLowerCase()
     .split(" ")
     .filter(Boolean)
-    .map((w) => w[0].toUpperCase() + w.slice(1))
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
     .join(" ");
 }
 
@@ -134,7 +134,7 @@ export function cleanStudents(rows: Record<string, unknown>[]): CleanResult {
       if (target) mapped[target] = value;
     }
 
-    const rawName = String(mapped.name ?? "").trim();
+    const rawName = String(mapped['name'] ?? "").trim();
     const name = cleanName(rawName);
     if (!name) {
       report.droppedRows += 1;
@@ -142,15 +142,15 @@ export function cleanStudents(rows: Record<string, unknown>[]): CleanResult {
     }
     if (name !== rawName) report.normalizedFields += 1;
 
-    const gender = cleanGender(String(mapped.gender ?? ""));
-    if (gender !== String(mapped.gender ?? "").trim()) report.normalizedFields += 1;
-    const grade = cleanGrade(String(mapped.grade ?? ""));
-    if (grade !== String(mapped.grade ?? "").trim()) report.normalizedFields += 1;
+    const gender = cleanGender(String(mapped['gender'] ?? ""));
+    if (gender !== String(mapped['gender'] ?? "").trim()) report.normalizedFields += 1;
+    const grade = cleanGrade(String(mapped['grade'] ?? ""));
+    if (grade !== String(mapped['grade'] ?? "").trim()) report.normalizedFields += 1;
 
     const issues: string[] = [];
-    const math = parseMark(mapped.math);
-    const science = parseMark(mapped.science);
-    const english = parseMark(mapped.english);
+    const math = parseMark(mapped['math']);
+    const science = parseMark(mapped['science']);
+    const english = parseMark(mapped['english']);
 
     if (math === null || science === null || english === null) issues.push("Missing marks imputed");
 
@@ -161,7 +161,7 @@ export function cleanStudents(rows: Record<string, unknown>[]): CleanResult {
       math,
       science,
       english,
-      total: parseMark(mapped.total),
+      total: parseMark(mapped['total']),
       issues,
     });
   }
