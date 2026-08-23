@@ -2,7 +2,7 @@ export type Student = {
   id: string;
   name: string;
   gender: string;
-  grade: string;
+  grade: number;
   math: number;
   science: number;
   english: number;
@@ -18,6 +18,8 @@ export type CleanReport = {
   totalsRecalculated: number;
   imputedMarks: number;
   normalizedFields: number;
+  genderCounts: Record<string, number>;
+  gradeCounts: Record<number, number>;
 };
 
 export type CleanResult = { students: Student[]; report: CleanReport };
@@ -46,18 +48,8 @@ const KEY_ALIASES: Record<string, keyof Omit<Student, "id" | "totalWasFixed" | "
 const normKey = (k: string) => k.toLowerCase().replace(/[^a-z]/g, "");
 
 const GENDER_MAP: Record<string, string> = {
-  m: "Male",
-  male: "Male",
-  mal: "Male",
-  maie: "Male",
-  boy: "Male",
-  f: "Female",
-  female: "Female",
-  femal: "Female",
-  femaie: "Female",
-  girl: "Female",
-  o: "Other",
-  other: "Other",
+  'male': 'Male', 'Male': 'Male', 'M': 'Male', 'm': 'Male',
+  'female': 'Female', 'Female': 'Female', 'F': 'Female', 'f': 'Female'
 };
 
 function titleCase(value: string) {
@@ -70,38 +62,31 @@ function titleCase(value: string) {
 }
 
 function cleanName(raw: string) {
-  return titleCase(
-    raw
-      .replace(/[^A-Za-z .'-]/g, " ")
-      .replace(/\s+/g, " ")
-      .trim(),
-  );
+  const cleaned = raw
+    .replace(/'/g, "")
+    .replace(/"/g, "")
+    .trim();
+  return titleCase(cleaned);
 }
 
 function cleanGender(raw: string) {
-  const key = raw.toLowerCase().replace(/[^a-z]/g, "");
-  return GENDER_MAP[key] ?? (key ? titleCase(raw.trim()) : "Unknown");
+  const trimmed = raw.trim();
+  return GENDER_MAP[trimmed] ?? 'Unknown';
 }
 
-function cleanGrade(raw: string) {
-  const digits = raw.match(/\d+/);
-  if (digits) return `Grade ${parseInt(digits[0], 10)}`;
-  const letters = raw.trim();
-  return letters ? titleCase(letters) : "Unknown";
+function cleanGrade(raw: string): number {
+  const str = raw.replace(/Grade/g, "").trim();
+  const parsed = parseInt(str, 10);
+  return Number.isNaN(parsed) ? 0 : parsed;
 }
 
-/** Parse a mark: strips stray characters, clamps to 0-100, returns null when unusable. */
+/** Parse a mark: strips 'marks', converts to integer. Returns null if missing. */
 function parseMark(raw: unknown): number | null {
   if (raw === null || raw === undefined) return null;
-  const str = String(raw).trim();
+  const str = String(raw).replace(/marks/g, "").trim();
   if (!str || /^(na|n\/a|nan|null|-|--|missing|absent)$/i.test(str)) return null;
-  const match = str.replace(/,/g, ".").match(/-?\d+(\.\d+)?/);
-  if (!match) return null;
-  let value = Math.round(parseFloat(match[0]));
-  if (Number.isNaN(value)) return null;
-  if (value < 0) value = 0;
-  if (value > 100) value = 100;
-  return value;
+  const parsed = parseInt(str, 10);
+  return Number.isNaN(parsed) ? null : parsed;
 }
 
 export function cleanStudents(rows: Record<string, unknown>[]): CleanResult {
@@ -112,12 +97,14 @@ export function cleanStudents(rows: Record<string, unknown>[]): CleanResult {
     totalsRecalculated: 0,
     imputedMarks: 0,
     normalizedFields: 0,
+    genderCounts: {},
+    gradeCounts: {},
   };
 
   type Draft = {
     name: string;
     gender: string;
-    grade: string;
+    grade: number;
     math: number | null;
     science: number | null;
     english: number | null;
@@ -145,7 +132,7 @@ export function cleanStudents(rows: Record<string, unknown>[]): CleanResult {
     const gender = cleanGender(String(mapped['gender'] ?? ""));
     if (gender !== String(mapped['gender'] ?? "").trim()) report.normalizedFields += 1;
     const grade = cleanGrade(String(mapped['grade'] ?? ""));
-    if (grade !== String(mapped['grade'] ?? "").trim()) report.normalizedFields += 1;
+    if (grade !== Number(mapped['grade'] ?? 0)) report.normalizedFields += 1;
 
     const issues: string[] = [];
     const math = parseMark(mapped['math']);
@@ -166,23 +153,8 @@ export function cleanStudents(rows: Record<string, unknown>[]): CleanResult {
     });
   }
 
-  // Deduplicate on name + grade, keeping the record with the most complete marks.
-  const byKey = new Map<string, Draft>();
-  for (const draft of drafts) {
-    const key = `${draft.name.toLowerCase()}|${draft.grade.toLowerCase()}`;
-    const existing = byKey.get(key);
-    if (!existing) {
-      byKey.set(key, draft);
-      continue;
-    }
-    report.duplicatesRemoved += 1;
-    const score = (d: Draft) =>
-      [d.math, d.science, d.english].filter((v) => v !== null).length;
-    if (score(draft) > score(existing)) byKey.set(key, { ...draft, issues: [...draft.issues, "Duplicate merged"] });
-    else existing.issues.push("Duplicate merged");
-  }
-
-  const kept = [...byKey.values()];
+  // Kept all drafts directly, removing the deduplication logic.
+  const kept = drafts;
 
   // Subject means (rounded) used to impute missing marks.
   const meanOf = (pick: (d: Draft) => number | null) => {
@@ -225,6 +197,13 @@ export function cleanStudents(rows: Record<string, unknown>[]): CleanResult {
   });
 
   students.sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
+
+  // Compute aggregates for the report
+  for (const s of students) {
+    report.genderCounts[s.gender] = (report.genderCounts[s.gender] ?? 0) + 1;
+    report.gradeCounts[s.grade] = (report.gradeCounts[s.grade] ?? 0) + 1;
+  }
+
   return { students, report };
 }
 
@@ -237,6 +216,24 @@ export function toCsv(students: Student[]) {
   const lines = [header.join(",")];
   for (const s of students) {
     lines.push([s.name, s.gender, s.grade, s.math, s.science, s.english, s.total].map(escape).join(","));
+  }
+  return lines.join("\n");
+}
+
+export function toCsvWithStatus(students: Student[], debarred: Set<string>) {
+  const header = ["Name", "Gender", "Grade", "Math", "Science", "English", "Total", "Status"];
+  const escape = (v: string | number) => {
+    const s = String(v);
+    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const lines = [header.join(",")];
+  for (const s of students) {
+    const status = debarred.has(s.id) ? "Debarred" : "Active";
+    lines.push(
+      [s.name, s.gender, s.grade, s.math, s.science, s.english, s.total, status]
+        .map(escape)
+        .join(","),
+    );
   }
   return lines.join("\n");
 }
